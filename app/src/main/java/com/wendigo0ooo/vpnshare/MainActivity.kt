@@ -8,15 +8,19 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.VpnService
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.View
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -29,6 +33,9 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var roleGroup: MaterialButtonToggleGroup
+    private lateinit var shareSection: LinearLayout
+    private lateinit var connectCard: View
     private lateinit var modeGroup: MaterialButtonToggleGroup
     private lateinit var toggleButton: MaterialButton
     private lateinit var statusText: TextView
@@ -41,6 +48,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var devicesContainer: LinearLayout
     private lateinit var resetDevices: MaterialButton
 
+    private lateinit var serverIpInput: EditText
+    private lateinit var portInput: EditText
+    private lateinit var connectButton: MaterialButton
+    private lateinit var vpnStatusText: TextView
+
     private var lastDeviceSig = ""
     private var lastQrText: String? = null
     private var lastQrBitmap: Bitmap? = null
@@ -52,6 +64,23 @@ class MainActivity : AppCompatActivity() {
     private var prevDown = 0L
     private var prevUp = 0L
     private var prevTime = 0L
+
+    // Bağlan (TUN istemci) modu durumu
+    private var pendingVpnHost: String? = null
+    private var pendingVpnPort: Int = ShareState.SOCKS_PORT
+    private var vpnLocalError: String? = null
+
+    private val vpnPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val host = pendingVpnHost
+            pendingVpnHost = null
+            if (result.resultCode == RESULT_OK && host != null) {
+                startVpnClient(host, pendingVpnPort)
+            } else if (host != null) {
+                vpnLocalError = getString(R.string.vpn_permission_denied)
+                updateVpnUi()
+            }
+        }
 
     private val handler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
@@ -76,6 +105,50 @@ class MainActivity : AppCompatActivity() {
         trafficText = findViewById(R.id.trafficText)
         devicesContainer = findViewById(R.id.devicesContainer)
         resetDevices = findViewById(R.id.resetDevices)
+
+        roleGroup = findViewById(R.id.roleGroup)
+        shareSection = findViewById(R.id.shareSection)
+        connectCard = findViewById(R.id.connectCard)
+        serverIpInput = findViewById(R.id.serverIpInput)
+        portInput = findViewById(R.id.portInput)
+        connectButton = findViewById(R.id.connectButton)
+        vpnStatusText = findViewById(R.id.vpnStatusText)
+
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        serverIpInput.setText(prefs.getString(KEY_VPN_HOST, ""))
+        portInput.setText(prefs.getInt(KEY_VPN_PORT, ShareState.SOCKS_PORT).toString())
+
+        roleGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            val connect = checkedId == R.id.roleConnect
+            if (connect) {
+                // Aynı anda iki rol çalışmasın: paylaşım varsa durdur.
+                if (ShareState.running || ShareState.preparing) {
+                    try {
+                        startService(
+                            Intent(this, ShareService::class.java)
+                                .setAction(ShareService.ACTION_STOP)
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+            } else {
+                // Paylaş moduna dönerken açık TUN istemcisini kapat.
+                if (VpnClientService.isRunning || VpnClientService.connecting) {
+                    disconnectVpn()
+                }
+            }
+            applyRole(connect)
+        }
+        val startInConnect = VpnClientService.isRunning || VpnClientService.connecting
+        if (startInConnect) roleGroup.check(R.id.roleConnect)
+        applyRole(startInConnect)
+
+        connectButton.setOnClickListener { onVpnButtonClicked() }
+        portInput.setOnEditorActionListener { _, _, _ ->
+            onVpnButtonClicked()
+            true
+        }
 
         resetDevices.setOnClickListener {
             ClientStats.reset()
@@ -205,6 +278,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        updateVpnUi()
         handler.post(refresh)
     }
 
@@ -305,6 +379,133 @@ class MainActivity : AppCompatActivity() {
 
         updateTraffic()
         renderDevices()
+        updateVpnUi()
+    }
+
+    // ---------- Bağlan (TUN istemci) modu ----------
+
+    private fun applyRole(connect: Boolean) {
+        shareSection.visibility = if (connect) View.GONE else View.VISIBLE
+        connectCard.visibility = if (connect) View.VISIBLE else View.GONE
+    }
+
+    private fun onVpnButtonClicked() {
+        if (VpnClientService.isRunning || VpnClientService.connecting) {
+            disconnectVpn()
+            return
+        }
+        vpnLocalError = null
+        val host = serverIpInput.text.toString().trim().replace(',', '.')
+        val port = portInput.text.toString().trim().toIntOrNull()
+
+        if (!isValidIpv4(host)) {
+            vpnLocalError = getString(R.string.vpn_invalid_ip)
+            updateVpnUi()
+            return
+        }
+        if (port == null || port !in 1..65535) {
+            vpnLocalError = getString(R.string.vpn_invalid_port)
+            updateVpnUi()
+            return
+        }
+
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putString(KEY_VPN_HOST, host)
+            .putInt(KEY_VPN_PORT, port)
+            .apply()
+
+        val prepareIntent = try {
+            VpnService.prepare(this)
+        } catch (e: Exception) {
+            vpnLocalError = getString(R.string.vpn_prepare_unavailable)
+            updateVpnUi()
+            return
+        }
+
+        if (prepareIntent == null) {
+            startVpnClient(host, port)
+        } else {
+            pendingVpnHost = host
+            pendingVpnPort = port
+            try {
+                vpnPermissionLauncher.launch(prepareIntent)
+            } catch (e: Exception) {
+                pendingVpnHost = null
+                vpnLocalError = getString(R.string.vpn_prepare_unavailable)
+                updateVpnUi()
+            }
+        }
+    }
+
+    private fun startVpnClient(host: String, port: Int) {
+        pendingVpnHost = null
+        vpnLocalError = null
+        try {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, VpnClientService::class.java)
+                    .setAction(VpnClientService.ACTION_CONNECT)
+                    .putExtra(VpnClientService.EXTRA_HOST, host)
+                    .putExtra(VpnClientService.EXTRA_PORT, port)
+            )
+        } catch (e: Exception) {
+            vpnLocalError = e.message ?: getString(R.string.vpn_prepare_unavailable)
+        }
+        handler.postDelayed({ updateUi() }, 400)
+    }
+
+    private fun disconnectVpn() {
+        vpnLocalError = null
+        try {
+            startService(
+                Intent(this, VpnClientService::class.java)
+                    .setAction(VpnClientService.ACTION_DISCONNECT)
+            )
+        } catch (_: Exception) {
+        }
+        handler.postDelayed({ updateUi() }, 300)
+    }
+
+    private fun updateVpnUi() {
+        val running = VpnClientService.isRunning
+        val connecting = VpnClientService.connecting
+        val error = vpnLocalError ?: VpnClientService.error
+
+        when {
+            running -> {
+                vpnStatusText.text = getString(R.string.vpn_connected)
+                vpnStatusText.setTextColor(0xFF1B5E20.toInt())
+                connectButton.text = getString(R.string.disconnect)
+            }
+            connecting -> {
+                vpnStatusText.text = getString(R.string.connecting)
+                vpnStatusText.setTextColor(0xFF6D4C41.toInt())
+                connectButton.text = getString(R.string.disconnect)
+            }
+            else -> {
+                vpnStatusText.text = if (error != null) {
+                    getString(R.string.vpn_error, error)
+                } else {
+                    getString(R.string.vpn_disconnected)
+                }
+                vpnStatusText.setTextColor(
+                    if (error != null) 0xFFC62828.toInt() else 0xFF555555.toInt()
+                )
+                connectButton.text = getString(R.string.connect)
+            }
+        }
+
+        val editable = !running && !connecting
+        serverIpInput.isEnabled = editable
+        portInput.isEnabled = editable
+    }
+
+    private fun isValidIpv4(value: String): Boolean {
+        val parts = value.split('.')
+        if (parts.size != 4) return false
+        return parts.all { p ->
+            p.isNotEmpty() && p.length <= 3 && p.all { it.isDigit() } && p.toInt() in 0..255
+        }
     }
 
     private fun updateTraffic() {
@@ -442,5 +643,11 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
             null
         }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "vpnshare"
+        private const val KEY_VPN_HOST = "vpn_host"
+        private const val KEY_VPN_PORT = "vpn_port"
     }
 }

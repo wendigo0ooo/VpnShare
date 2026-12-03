@@ -1,10 +1,13 @@
 package com.wendigo0ooo.vpnshare
 
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -14,6 +17,10 @@ class Socks5Server(private val port: Int) {
     private var running = false
     private var serverSocket: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
+
+    // Açık UDP ASSOCIATE oturumları; stop() hepsini kapatır.
+    private val udpRelays =
+        Collections.newSetFromMap(ConcurrentHashMap<Socks5UdpRelay, Boolean>())
 
     val boundPort: Int get() = serverSocket?.localPort ?: -1
 
@@ -42,6 +49,8 @@ class Socks5Server(private val port: Int) {
     fun stop() {
         running = false
         Relay.closeQuietly(serverSocket)
+        for (relay in udpRelays) relay.close()
+        udpRelays.clear()
         pool.shutdownNow()
     }
 
@@ -74,8 +83,20 @@ class Socks5Server(private val port: Int) {
             val methods = ByteArray(nMethods)
             readFully(ins, methods)
 
-            outs.write(byteArrayOf(5, 0))
+            // RFC 1928 yöntem seçimi: auth açıksa USERNAME/PASSWORD (0x02),
+            // kapalıysa NO AUTH (0x00). İstenen yöntem yoksa 0xFF ile reddet.
+            val wanted = if (ProxyAuth.enabled) 2 else 0
+            if (methods.none { (it.toInt() and 0xFF) == wanted }) {
+                outs.write(byteArrayOf(5, 0xFF.toByte()))
+                outs.flush()
+                return
+            }
+            outs.write(byteArrayOf(5, wanted.toByte()))
             outs.flush()
+
+            if (wanted == 2 && !authenticate(ins, outs)) {
+                return
+            }
 
             val rVersion = ins.read()
             if (rVersion != 5) return
@@ -114,6 +135,10 @@ class Socks5Server(private val port: Int) {
             val portLo = ins.read()
             val dstPort = (portHi shl 8) or portLo
 
+            if (cmd == 3) {
+                handleUdpAssociate(client, ins, outs, numeric, dstPort, ip)
+                return
+            }
             if (cmd != 1) {
                 outs.write(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0))
                 outs.flush()
@@ -149,6 +174,68 @@ class Socks5Server(private val port: Int) {
                 Relay.closeQuietly(client)
                 finish()
             }
+        }
+    }
+
+    /**
+     * RFC 1929 kullanıcı adı/parola doğrulaması.
+     * Başarılıysa true döner; değilse istemciye (1,1) yazıp false döner.
+     */
+    private fun authenticate(ins: InputStream, outs: OutputStream): Boolean {
+        val version = ins.read()
+        if (version != 1) return false
+        val userLen = ins.read()
+        if (userLen <= 0) return false
+        val user = ByteArray(userLen)
+        readFully(ins, user)
+        val passLen = ins.read()
+        if (passLen <= 0) return false
+        val pass = ByteArray(passLen)
+        readFully(ins, pass)
+        val ok = ProxyAuth.check(String(user, Charsets.UTF_8), String(pass, Charsets.UTF_8))
+        outs.write(byteArrayOf(1, if (ok) 0 else 1))
+        outs.flush()
+        return ok
+    }
+
+    /**
+     * RFC 1928 UDP ASSOCIATE (cmd=3).
+     * UDP soketi açılır, başarı yanıtı yazılır ve kontrol TCP bağlantısı
+     * kapanana kadar oturum ayakta tutulur.
+     */
+    private fun handleUdpAssociate(
+        client: Socket,
+        ins: InputStream,
+        outs: OutputStream,
+        requestedAddress: InetAddress?,
+        requestedPort: Int,
+        ip: String?
+    ) {
+        val relay = Socks5UdpRelay(client, requestedAddress, requestedPort, ip)
+        udpRelays.add(relay)
+        var replied = false
+        try {
+            relay.start()
+            outs.write(relay.successReply())
+            outs.flush()
+            replied = true
+
+            // UDP ASSOCIATE sonrası TCP kanalı yalnız kontrol içindir.
+            // EOF / kapanma gelene kadar bekle; gelen baytları yok say.
+            val sink = ByteArray(512)
+            while (ins.read(sink) >= 0) {
+            }
+        } catch (_: Exception) {
+            if (!replied) {
+                try {
+                    outs.write(byteArrayOf(5, 1, 0, 1, 0, 0, 0, 0, 0, 0))
+                    outs.flush()
+                } catch (_: Exception) {
+                }
+            }
+        } finally {
+            udpRelays.remove(relay)
+            relay.close()
         }
     }
 

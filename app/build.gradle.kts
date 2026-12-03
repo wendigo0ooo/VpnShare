@@ -9,10 +9,11 @@ android {
 
     defaultConfig {
         applicationId = "com.wendigo0ooo.vpnshare"
-        minSdk = 26
+        // hev-socks5-tunnel AAR manifesti minSdkVersion 29 istiyor.
+        minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.9"
+        versionCode = 12
+        versionName = "3.0"
     }
 
     buildTypes {
@@ -32,6 +33,7 @@ android {
 }
 
 dependencies {
+    implementation(files("libs/hev-socks5-tunnel.aar"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")

@@ -2,7 +2,10 @@
 <resources>
     <string name="app_name">VPN Share</string>
     <string name="title">Bağlantını Paylaş</string>
-    <string name="desc">İnternetini (VPN dâhil) aynı ağdaki cihazlarla paylaş.</string>
+    <string name="desc">İnternetini (VPN dâhil) aynı ağdaki cihazlarla paylaş veya telefondaki paylaşıma bağlan.</string>
+
+    <string name="role_share">Paylaş</string>
+    <string name="role_connect">Bağlan</string>
 
     <string name="mode_p2p">Wi-Fi Direct</string>
     <string name="mode_hotspot">Hotspot</string>
@@ -40,4 +43,23 @@
     <string name="wifi_off_message">Wi-Fi Direct için Wi-Fi’nin açık olması gerekiyor. Şimdi açmak ister misin?</string>
     <string name="wifi_enable">Wi-Fi’yi aç</string>
     <string name="cancel">İptal</string>
+
+    <!-- Bağlan (TUN istemci) modu -->
+    <string name="connect_title">Telefondaki paylaşıma bağlan</string>
+    <string name="connect_desc">Telefonda Paylaş modunu başlat, buradaki IP ve SOCKS5 portunu gir. Tüm uygulama trafiğin telefonun SOCKS5 proxy’sinden geçer.</string>
+    <string name="hint_server_ip">Sunucu IP (ör. 192.168.49.1)</string>
+    <string name="hint_port">SOCKS5 portu</string>
+    <string name="connect">BAĞLAN</string>
+    <string name="disconnect">KES</string>
+    <string name="connecting">Bağlanıyor…</string>
+    <string name="vpn_connected">Bağlı</string>
+    <string name="vpn_disconnected">Bağlı değil</string>
+    <string name="vpn_error">Hata: %1$s</string>
+    <string name="vpn_invalid_ip">Geçerli bir IPv4 adresi gir (ör. 192.168.49.1).</string>
+    <string name="vpn_invalid_port">Port 1-65535 arasında olmalı.</string>
+    <string name="vpn_permission_denied">VPN izni verilmedi.</string>
+    <string name="vpn_prepare_unavailable">VPN izni alınamadı; başka bir VPN açık olabilir.</string>
+    <string name="vpn_notif_title">VpnShare — Bağlı</string>
+    <string name="vpn_notif_channel">VpnShare istemci</string>
+    <string name="connect_howto">Yönerge: Telefonda VpnShare → Paylaş → BAŞLAT yap. Telefonda gösterilen IP ve SOCKS5 portunu (varsayılan 1080) buraya gir. Bağlanınca bu tabletteki tüm uygulamalar telefonun bağlantısını kullanır. Telefon ile aynı ağda olman gerekir.</string>
 </resources>

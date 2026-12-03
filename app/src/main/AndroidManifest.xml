@@ -46,6 +46,19 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local HTTP/SOCKS5 proxy that shares this device's network (Wi-Fi Direct hotspot, local-only hotspot, or the current LAN), including an active VPN, with other devices." />
         </service>
+
+        <service
+            android:name=".VpnClientService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local VPN client that tunnels device traffic to the VpnShare SOCKS5 server." />
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>
