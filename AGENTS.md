@@ -92,8 +92,11 @@ diğer cihazlara paylaşan Android uygulaması; cihazda yerel HTTP/SOCKS5 proxy 
   - `ClientStats`: atomik `infoFor` (yarışta çift ters DNS yok).
   - Doğrulama: Android'siz `kotlinc` derleme temiz; JVM harness + Python e2e **14/14 PASS**
     (`$PREFIX/tmp/opencode/vpnshare-verify/{classes.jar,harness.jar,e2e.py}`; half-close,
-    HTTP origin-form, UDP FRAG/kontrol EOF dahil). **Android build/CI doğrulaması yok
-    (push onayı bekliyor).**
+    HTTP origin-form, UDP FRAG/kontrol EOF dahil).
+  - **3.0.1 CI yeşil (2026-12-19):** run `50401753371` (1m51s). APK
+    `~/Download/vpnshare/VpnShare-3.0.1-debug.apk` (13.643.344 B, sha256 `4754a10f…`);
+    `apk-latest` release güncel. Cihaz testi bekliyor (3.0 üstüne güncelleme; aynı CI
+    debug imzası, versionCode 13 > 12).
   - Bilinçli/kalan: auth kapalı (LAN'a açık proxy; `ProxyAuth` ölü), `BlockList.reset`
     her başlatmada, P2P `createGroup` BUSY yarışı, rotate'te Wi-Fi pending kaybı,
     `TUN_DNS=1.1.1.1`, adaptive ikon yok. Misafir proxy UX hâlâ yapılmadı.
