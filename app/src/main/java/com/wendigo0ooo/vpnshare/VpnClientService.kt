@@ -71,7 +71,10 @@ class VpnClientService : VpnService() {
             val builder = Builder()
                 .setSession("VpnShare")
                 .addAddress(TUN_IPV4, 32)
+                // IPv6 yönlendirilmezse IPv6 trafiği tünel dışına sızar.
+                .addAddress(TUN_IPV6, 126)
                 .addRoute("0.0.0.0", 0)
+                .addRoute("::", 0)
                 .addDnsServer(TUN_DNS)
                 .setMtu(MTU)
                 // Kendi trafiğimiz tünele girerse döngü oluşur.
@@ -110,6 +113,7 @@ class VpnClientService : VpnService() {
         sb.append("tunnel:\n")
         sb.append("  mtu: ").append(MTU).append('\n')
         sb.append("  ipv4: ").append(TUN_IPV4).append('\n')
+        sb.append("  ipv6: '").append(TUN_IPV6).append("'\n")
         sb.append("socks5:\n")
         sb.append("  address: ").append(host).append('\n')
         sb.append("  port: ").append(port).append('\n')
@@ -240,6 +244,7 @@ class VpnClientService : VpnService() {
         private const val NOTIF_ID = 2
         private const val CONFIG_NAME = "hev-socks5-tunnel.yaml"
         private const val TUN_IPV4 = "10.0.0.2"
+        private const val TUN_IPV6 = "fc00::2"
         // Gerçek bir çözümleyici olmalı: TUN içi 10.0.0.1'e yazılan DNS,
         // tun2socks tarafından SOCKS5 UDP ile hedefe (10.0.0.1) gönderilir
         // ve orada karşılığı yoktur. 1.1.1.1 tünelden geçerek çalışır.

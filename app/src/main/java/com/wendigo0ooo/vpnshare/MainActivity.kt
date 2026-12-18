@@ -25,6 +25,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.zxing.BarcodeFormat
@@ -93,6 +96,17 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        // Android 15+ (target 35) edge-to-edge zorunlu: içerik sistem çubuklarının
+        // altına girmesin diye kök görünüme inset boşluğu uygula.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.rootScroll)) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
 
         modeGroup = findViewById(R.id.modeGroup)
         toggleButton = findViewById(R.id.toggleButton)
@@ -278,6 +292,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        prevTime = 0L // duraklatma sonrası ilk hız hesabı bozulmasın
         updateVpnUi()
         handler.post(refresh)
     }
@@ -288,6 +303,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         unregisterWifiReceiver()
         super.onDestroy()
     }
@@ -503,9 +519,15 @@ class MainActivity : AppCompatActivity() {
     private fun isValidIpv4(value: String): Boolean {
         val parts = value.split('.')
         if (parts.size != 4) return false
-        return parts.all { p ->
-            p.isNotEmpty() && p.length <= 3 && p.all { it.isDigit() } && p.toInt() in 0..255
+        val nums = parts.map { p ->
+            if (p.isEmpty() || p.length > 3) return false
+            if (p.length > 1 && p[0] == '0') return false // sekizli yorumlamaya yol açmasın
+            if (!p.all { it.isDigit() }) return false
+            p.toInt()
         }
+        if (nums.any { it !in 0..255 }) return false
+        if (nums[0] == 0 || nums[0] == 255) return false
+        return true
     }
 
     private fun updateTraffic() {
@@ -541,43 +563,42 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderDevices() {
         val list = ClientStats.snapshot()
+        // Yapısal imza: trafik sayaçları DIŞINDAKİ alanlar değişince satırları yeniden kur.
+        // Aksi halde trafik akarken saniyede bir tüm satırlar yeniden şişiriliyordu.
         val sig = buildString {
             append(ClientStats.activeCount()).append('#')
             for (c in list) {
-                append(c.ip).append(c.down.get()).append(c.up.get())
+                append(c.ip)
                     .append(c.active.get()).append(c.connections.get())
                     .append(c.type).append(c.hostname)
                     .append(BlockList.isBlocked(c.ip)).append('|')
             }
         }
-        if (sig == lastDeviceSig) return
-        lastDeviceSig = sig
+        if (sig != lastDeviceSig) {
+            lastDeviceSig = sig
+            devicesSummary.text = getString(
+                R.string.devices_summary,
+                ClientStats.activeCount(),
+                ClientStats.totalCount()
+            )
+            devicesContainer.removeAllViews()
 
-        devicesSummary.text = getString(
-            R.string.devices_summary,
-            ClientStats.activeCount(),
-            ClientStats.totalCount()
-        )
-        devicesContainer.removeAllViews()
-
-        if (list.isEmpty()) {
-            val tv = TextView(this)
-            tv.text = getString(R.string.devices_empty)
-            tv.textSize = 13f
-            devicesContainer.addView(tv)
+            if (list.isEmpty()) {
+                val tv = TextView(this)
+                tv.text = getString(R.string.devices_empty)
+                tv.textSize = 13f
+                devicesContainer.addView(tv)
+                return
+            }
+            for (c in list) {
+                addDeviceRow(c)
+            }
             return
         }
-        for (c in list) {
-            addDeviceRow(c)
-        }
+        updateDeviceTraffic(list)
     }
 
-    private fun addDeviceRow(c: ClientInfo) {
-        val row = layoutInflater.inflate(R.layout.item_device, devicesContainer, false)
-        val text = row.findViewById<TextView>(R.id.rowText)
-        val button = row.findViewById<MaterialButton>(R.id.rowButton)
-
-        val blocked = BlockList.isBlocked(c.ip)
+    private fun deviceLabel(c: ClientInfo): String {
         val name = c.hostname ?: c.type ?: "Bilinmiyor"
         var label = getString(
             R.string.conn_info,
@@ -587,8 +608,18 @@ class MainActivity : AppCompatActivity() {
             fmtBytes(c.up.get()),
             c.connections.get()
         )
-        if (blocked) label += getString(R.string.blocked_suffix)
-        text.text = label
+        if (BlockList.isBlocked(c.ip)) label += getString(R.string.blocked_suffix)
+        return label
+    }
+
+    private fun addDeviceRow(c: ClientInfo) {
+        val row = layoutInflater.inflate(R.layout.item_device, devicesContainer, false)
+        row.tag = c.ip
+        val text = row.findViewById<TextView>(R.id.rowText)
+        val button = row.findViewById<MaterialButton>(R.id.rowButton)
+
+        val blocked = BlockList.isBlocked(c.ip)
+        text.text = deviceLabel(c)
         text.setTextColor(
             when {
                 blocked -> 0xFFB71C1C.toInt()
@@ -607,6 +638,17 @@ class MainActivity : AppCompatActivity() {
             updateUi()
         }
         devicesContainer.addView(row)
+    }
+
+    /** Satırları yeniden kurmadan yalnız trafik metnini günceller. */
+    private fun updateDeviceTraffic(list: List<ClientInfo>) {
+        if (devicesContainer.childCount != list.size) return
+        for (i in list.indices) {
+            val c = list[i]
+            val row = devicesContainer.getChildAt(i)
+            if (row.tag != c.ip) continue
+            row.findViewById<TextView>(R.id.rowText)?.text = deviceLabel(c)
+        }
     }
 
     private fun escapeWifi(value: String): String {

@@ -33,6 +33,12 @@ class HttpProxyServer(private val port: Int) {
                     pool.execute { handle(client, ip) }
                 } catch (_: Exception) {
                     if (!running) break
+                    // Beklenmeyen accept hatasında (örn. EMFILE) CPU'yu döndürmeden kısa bekle.
+                    try {
+                        Thread.sleep(100)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
                 }
             }
         }.apply {
@@ -66,6 +72,8 @@ class HttpProxyServer(private val port: Int) {
         var relayed = false
         try {
             client.tcpNoDelay = true
+            // İstek başlıklarının okunması için süre sınırı; aktarımda kaldırılır.
+            client.soTimeout = HEADER_TIMEOUT_MS
             val ins = BufferedInputStream(client.getInputStream())
             val outs = client.getOutputStream()
 
@@ -79,7 +87,7 @@ class HttpProxyServer(private val port: Int) {
             val target = parts[1]
 
             val headers = ArrayList<Pair<String, String>>()
-            while (true) {
+            while (headers.size < MAX_HEADERS) {
                 val line = readLine(ins) ?: break
                 if (line.isEmpty()) break
                 val idx = line.indexOf(':')
@@ -95,21 +103,29 @@ class HttpProxyServer(private val port: Int) {
                 try {
                     remote.connect(InetSocketAddress(host, dstPort), 15000)
                 } catch (_: Exception) {
+                    Relay.closeQuietly(remote)
                     writeError(outs, 502, "Bad Gateway")
                     return
                 }
                 remote.tcpNoDelay = true
                 outs.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
                 outs.flush()
+                client.soTimeout = 0
                 relayed = true
                 Relay.pipe(client, remote, ins, ip) { finish() }
                 return
             }
 
-            val uri = URI(target)
-            val hostHeader = headers.firstOrNull { it.first.equals("Host", ignoreCase = true) }
-                ?.second?.substringBefore(':')?.trim()
-            val host = uri.host?.takeIf { it.isNotEmpty() } ?: hostHeader
+            val uri = try {
+                URI(target)
+            } catch (_: Exception) {
+                writeError(outs, 400, "Bad Request")
+                return
+            }
+            val hostHeader = headers.firstOrNull { it.first.equals("Host", ignoreCase = true) }?.second
+            val headerParts = hostHeader?.let { splitHostPort(it, 80) }
+            val headerHost = headerParts?.first?.trim()
+            val host = uri.host?.takeIf { it.isNotEmpty() } ?: headerHost
             if (host.isNullOrEmpty()) {
                 writeError(outs, 400, "Bad Request")
                 return
@@ -119,7 +135,12 @@ class HttpProxyServer(private val port: Int) {
                 headers.firstOrNull { it.first.equals("User-Agent", ignoreCase = true) }
                     ?.let { ClientStats.noteUserAgent(ip, it.second) }
             }
-            val dstPort = if (uri.port != -1) uri.port else 80
+            // Absolute URI'de port oradadır; origin-form istekte Host başlığındaki port kullanılır.
+            val dstPort = when {
+                uri.port != -1 -> uri.port
+                uri.host.isNullOrEmpty() && headerParts != null -> headerParts.second
+                else -> 80
+            }
             val path = (if (uri.rawPath.isNullOrEmpty()) "/" else uri.rawPath) +
                 (uri.rawQuery?.let { "?$it" } ?: "")
 
@@ -127,6 +148,7 @@ class HttpProxyServer(private val port: Int) {
             try {
                 remote.connect(InetSocketAddress(host, dstPort), 15000)
             } catch (_: Exception) {
+                Relay.closeQuietly(remote)
                 writeError(outs, 502, "Bad Gateway")
                 return
             }
@@ -145,6 +167,7 @@ class HttpProxyServer(private val port: Int) {
             rout.write(sb.toString().toByteArray())
             rout.flush()
 
+            client.soTimeout = 0
             relayed = true
             Relay.pipe(client, remote, ins, ip) { finish() }
         } catch (_: Exception) {
@@ -173,8 +196,15 @@ class HttpProxyServer(private val port: Int) {
             readAny = true
             if (c == '\n'.code) break
             if (c != '\r'.code) sb.append(c.toChar())
+            if (sb.length > MAX_LINE_LENGTH) throw java.io.IOException("line too long")
         }
         return sb.toString()
+    }
+
+    companion object {
+        private const val HEADER_TIMEOUT_MS = 30_000
+        private const val MAX_LINE_LENGTH = 8 * 1024
+        private const val MAX_HEADERS = 128
     }
 
     private fun writeError(outs: OutputStream, code: Int, message: String) {

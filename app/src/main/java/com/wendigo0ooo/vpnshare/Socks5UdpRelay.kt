@@ -8,6 +8,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -29,7 +30,13 @@ class Socks5UdpRelay(
         private const val IDLE_TIMEOUT_MS = 60_000L
         private const val RECEIVE_TIMEOUT_MS = 1_000
         private const val MAX_PACKET = 65_535
+        private const val DNS_CACHE_TTL_MS = 60_000L
+        private const val MAX_DNS_CACHE = 1024
     }
+
+    // ATYP 3 (domain) hedefleri için kısa süreli çözümleme önbelleği:
+    // her UDP paketinde bloklayıcı DNS sorgusu yapılmasını önler.
+    private val hostCache = ConcurrentHashMap<String, Pair<InetAddress, Long>>()
 
     private val closed = AtomicBoolean(false)
 
@@ -279,11 +286,7 @@ class Socks5UdpRelay(
                 if (nameLen == 0 || length < offset + nameLen + 2) return null
                 val host = String(buf, offset, nameLen, Charsets.US_ASCII)
                 offset += nameLen
-                try {
-                    InetAddress.getByName(host)
-                } catch (_: Exception) {
-                    return null
-                }
+                resolveHost(host) ?: return null
             }
             4 -> {
                 if (length < offset + 16 + 2) return null
@@ -300,6 +303,21 @@ class Socks5UdpRelay(
         offset += 2
         if (port == 0) return null
         return InetSocketAddress(address, port) to offset
+    }
+
+    private fun resolveHost(host: String): InetAddress? {
+        val now = System.currentTimeMillis()
+        hostCache[host]?.let { (addr, ts) ->
+            if (now - ts < DNS_CACHE_TTL_MS) return addr
+        }
+        val addr = try {
+            InetAddress.getByName(host)
+        } catch (_: Exception) {
+            return null
+        }
+        if (hostCache.size >= MAX_DNS_CACHE) hostCache.clear()
+        hostCache[host] = addr to now
+        return addr
     }
 
     private fun buildHeader(from: InetSocketAddress): ByteArray {

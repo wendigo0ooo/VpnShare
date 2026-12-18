@@ -32,13 +32,21 @@ object ClientStats {
     private val map = ConcurrentHashMap<String, ClientInfo>()
 
     fun onOpen(ip: String): ClientInfo {
-        val isNew = !map.containsKey(ip)
-        val info = map.getOrPut(ip) { ClientInfo(ip) }
+        val info = infoFor(ip)
         info.active.incrementAndGet()
         info.connections.incrementAndGet()
         info.lastSeen = System.currentTimeMillis()
-        if (isNew) resolveHostname(info)
         return info
+    }
+
+    /** Kaydı atomik oluşturur; ilk oluşturmada ters DNS çözümlemesini tetikler. */
+    private fun infoFor(ip: String): ClientInfo {
+        map[ip]?.let { return it }
+        val created = ClientInfo(ip)
+        val prev = map.putIfAbsent(ip, created)
+        if (prev != null) return prev
+        resolveHostname(created)
+        return created
     }
 
     fun onClose(ip: String) {
@@ -66,14 +74,14 @@ object ClientStats {
 
     fun noteUserAgent(ip: String, ua: String?) {
         if (ua.isNullOrBlank()) return
-        val info = map.getOrPut(ip) { ClientInfo(ip) }
+        val info = infoFor(ip)
         if (info.userAgent == null) info.userAgent = ua
         if (info.type == null) guessFromUserAgent(ua)?.let { info.type = it }
     }
 
     fun noteHost(ip: String, host: String?) {
         if (host.isNullOrBlank()) return
-        val info = map.getOrPut(ip) { ClientInfo(ip) }
+        val info = infoFor(ip)
         if (info.type == null) guessFromHost(host)?.let { info.type = it }
     }
 

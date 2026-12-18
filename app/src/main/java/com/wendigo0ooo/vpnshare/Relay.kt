@@ -4,10 +4,19 @@ import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 object Relay {
 
+    /**
+     * İki soket arasında çift yönlü aktarım.
+     *
+     * Half-close (yarım kapanma) düzgün ele alınır: bir yön EOF olduğunda
+     * karşı tarafın yalnız çıkışı kapatılır, diğer yön okumaya devam eder.
+     * Her iki yön de bitince (veya bir yönde hata olunca) iki soket birden
+     * kapatılır ve [onDone] bir kez çağrılır.
+     */
     fun pipe(
         client: Socket,
         remote: Socket,
@@ -20,30 +29,45 @@ object Relay {
         val rin = remote.getInputStream()
         val rout = remote.getOutputStream()
 
-        val remaining = AtomicInteger(2)
-        val finish: () -> Unit = {
-            if (remaining.decrementAndGet() == 0) onDone?.invoke()
+        val completed = AtomicInteger(0)
+        val cleaned = AtomicBoolean(false)
+        val cleanup: () -> Unit = {
+            if (cleaned.compareAndSet(false, true)) {
+                closeQuietly(client)
+                closeQuietly(remote)
+                onDone?.invoke()
+            }
+        }
+        val directionDone: () -> Unit = {
+            if (completed.incrementAndGet() == 2) cleanup()
         }
 
-        Thread {
-            copyStream(cin, rout) { if (clientIp != null) ClientStats.addUp(clientIp, it) }
-            shutdownOutput(remote)
-            closeQuietly(remote)
-            closeQuietly(client)
-            finish()
-        }.apply { isDaemon = true }.start()
+        // client -> remote (upload)
+        Thread({
+            val ok = copyStream(cin, rout) { if (clientIp != null) ClientStats.addUp(clientIp, it) }
+            if (ok) {
+                shutdownOutput(remote)
+                directionDone()
+            } else {
+                cleanup()
+            }
+        }, "relay-up").apply { isDaemon = true }.start()
 
-        Thread {
-            copyStream(rin, cout) { if (clientIp != null) ClientStats.addDown(clientIp, it) }
-            shutdownOutput(client)
-            closeQuietly(client)
-            closeQuietly(remote)
-            finish()
-        }.apply { isDaemon = true }.start()
+        // remote -> client (download)
+        Thread({
+            val ok = copyStream(rin, cout) { if (clientIp != null) ClientStats.addDown(clientIp, it) }
+            if (ok) {
+                shutdownOutput(client)
+                directionDone()
+            } else {
+                cleanup()
+            }
+        }, "relay-down").apply { isDaemon = true }.start()
     }
 
-    private inline fun copyStream(from: InputStream, to: OutputStream, onBytes: (Long) -> Unit) {
-        try {
+    /** Normal EOF'da true, istisnada false döner. */
+    private fun copyStream(from: InputStream, to: OutputStream, onBytes: (Long) -> Unit): Boolean {
+        return try {
             val buf = ByteArray(16 * 1024)
             while (true) {
                 val n = from.read(buf)
@@ -52,7 +76,9 @@ object Relay {
                 to.flush()
                 onBytes(n.toLong())
             }
+            true
         } catch (_: Exception) {
+            false
         }
     }
 

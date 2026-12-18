@@ -19,6 +19,7 @@ import java.util.Locale
 
 class ShareService : Service() {
 
+    @Volatile
     private var engine: ProxyEngine? = null
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
     private var p2pManager: WifiP2pManager? = null
@@ -27,8 +28,9 @@ class ShareService : Service() {
     @Volatile
     private var generation = 0
 
+    // Hata ile kapanırken ShareState.reset()'in error'u silmemesi için saklanır.
     @Volatile
-    private var preserveErrorOnDestroy = false
+    private var preservedError: String? = null
 
     private val notifHandler = Handler(Looper.getMainLooper())
 
@@ -70,7 +72,7 @@ class ShareService : Service() {
 
     private fun startMode(mode: String) {
         generation++
-        preserveErrorOnDestroy = false
+        preservedError = null
         stopEngine()
         stopHotspotAndP2p()
         ConnectionRegistry.reset()
@@ -225,11 +227,19 @@ class ShareService : Service() {
     }
 
     private fun fail(message: String) {
+        generation++
+        preservedError = message
         ShareState.error = message
         ShareState.preparing = false
         ShareState.running = false
         notifHandler.removeCallbacks(notifTick)
-        updateNotification()
+        // Açık kalan motor/hotspot/P2P kaynaklarını ve bildirimi ana iş parçacığında kapat.
+        notifHandler.post {
+            stopEngine()
+            stopHotspotAndP2p()
+            stopForegroundCompat()
+            stopSelf()
+        }
     }
 
     private fun startNetMonitor(gen: Int, ip: String) {
@@ -262,9 +272,9 @@ class ShareService : Service() {
 
     private fun onNetworkLost() {
         if (!ShareState.running && !ShareState.preparing) return
-        preserveErrorOnDestroy = true
+        preservedError = NETWORK_LOST_MESSAGE
         stopEverything()
-        ShareState.error = "Ağ bağlantısı kesildi, paylaşım durduruldu"
+        ShareState.error = NETWORK_LOST_MESSAGE
         updateNotification()
         stopSelf()
     }
@@ -315,9 +325,11 @@ class ShareService : Service() {
     }
 
     override fun onDestroy() {
+        val error = preservedError
+        preservedError = null
         stopEverything()
-        if (preserveErrorOnDestroy) {
-            ShareState.error = "Ağ bağlantısı kesildi, paylaşım durduruldu"
+        if (error != null) {
+            ShareState.error = error
         }
         stopForegroundCompat()
         super.onDestroy()
@@ -417,6 +429,7 @@ class ShareService : Service() {
 
         private const val CHANNEL_ID = "vpnshare"
         private const val NOTIF_ID = 1
+        private const val NETWORK_LOST_MESSAGE = "Ağ bağlantısı kesildi, paylaşım durduruldu"
 
         private val HOTSPOT_PREFIXES =
             listOf("ap", "swlan", "softap", "wlan1", "rndis", "usb", "bridge", "br", "wlan")

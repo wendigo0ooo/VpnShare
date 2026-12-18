@@ -38,6 +38,12 @@ class Socks5Server(private val port: Int) {
                     pool.execute { handle(client, ip) }
                 } catch (_: Exception) {
                     if (!running) break
+                    // Beklenmeyen accept hatasında (örn. EMFILE) CPU'yu döndürmeden kısa bekle.
+                    try {
+                        Thread.sleep(100)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
                 }
             }
         }.apply {
@@ -73,6 +79,8 @@ class Socks5Server(private val port: Int) {
         var relayed = false
         try {
             client.tcpNoDelay = true
+            // El sıkışma/istek okuma süresini sınırla; boş bağlantılar thread tutmasın.
+            client.soTimeout = HANDSHAKE_TIMEOUT_MS
             val ins = client.getInputStream()
             val outs = client.getOutputStream()
 
@@ -157,6 +165,7 @@ class Socks5Server(private val port: Int) {
             try {
                 remote.connect(target, 15000)
             } catch (_: Exception) {
+                Relay.closeQuietly(remote)
                 outs.write(byteArrayOf(5, 5, 0, 1, 0, 0, 0, 0, 0, 0))
                 outs.flush()
                 return
@@ -166,6 +175,8 @@ class Socks5Server(private val port: Int) {
             outs.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
             outs.flush()
 
+            // Aktarım sırasında soket zaman aşımı olmamalı.
+            client.soTimeout = 0
             relayed = true
             Relay.pipe(client, remote, null, ip) { finish() }
         } catch (_: Exception) {
@@ -219,6 +230,8 @@ class Socks5Server(private val port: Int) {
             outs.write(relay.successReply())
             outs.flush()
             replied = true
+            // Kontrol bağlantısı oturum boyunca açık kalır; okuma zaman aşımı kaldırılır.
+            client.soTimeout = 0
 
             // UDP ASSOCIATE sonrası TCP kanalı yalnız kontrol içindir.
             // EOF / kapanma gelene kadar bekle; gelen baytları yok say.
@@ -246,5 +259,9 @@ class Socks5Server(private val port: Int) {
             if (n < 0) throw java.io.EOFException()
             off += n
         }
+    }
+
+    companion object {
+        private const val HANDSHAKE_TIMEOUT_MS = 30_000
     }
 }
