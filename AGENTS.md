@@ -95,6 +95,8 @@ diğer cihazlara paylaşan Android uygulaması; cihazda yerel HTTP/SOCKS5 proxy 
     HTTP origin-form, UDP FRAG/kontrol EOF dahil).
   - **3.0.1 CI yeşil (2026-12-19):** run `50401753371` (1m51s). APK
     `~/Download/vpnshare/VpnShare-3.0.1-debug.apk` (13.643.344 B, sha256 `4754a10f…`);
+    kopyalar: Android `Download/vpnshare/VpnShare-3.0.1-debug.apk` +
+    `~/VpnShareAPK/VpnShare-3.0.1-debug.apk` arşivi (2026-12-19).
     `apk-latest` release güncel. Cihaz testi bekliyor (3.0 üstüne güncelleme; aynı CI
     debug imzası, versionCode 13 > 12).
   - Bilinçli/kalan: auth kapalı (LAN'a açık proxy; `ProxyAuth` ölü), `BlockList.reset`
