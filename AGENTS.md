@@ -102,3 +102,13 @@ diğer cihazlara paylaşan Android uygulaması; cihazda yerel HTTP/SOCKS5 proxy 
   - Bilinçli/kalan: auth kapalı (LAN'a açık proxy; `ProxyAuth` ölü), `BlockList.reset`
     her başlatmada, P2P `createGroup` BUSY yarışı, rotate'te Wi-Fi pending kaybı,
     `TUN_DNS=1.1.1.1`, adaptive ikon yok. Misafir proxy UX hâlâ yapılmadı.
+- **3.0.2 (2026-12-25): IPv6 TUN regresyonu geri alındı — IPv4-only istemci.**
+  Kök neden: 3.0.1'de eklenen `addRoute("::",0)` + `tunnel.ipv6: fc00::2`, IPv6 çıkışı
+  olmayan paylaşım ağında IPv6 tercih eden uygulamaların bağlantılarını askıda bırakıp
+  SOCKS5 reddine düşürüyordu (tablet testi: opencode "Cannot connect to API: The socket
+  connection was closed unexpectedly"; `curl -6` timeout, `curl -4` OK; HTTP 80 OK).
+  Düzeltme: `VpnClientService`'ten IPv6 adres/route/config satırı kaldırıldı (3.0 davranışı).
+  CI run `51790193263` **yeşil**; APK `~/Download/vpnshare/VpnShare-3.0.2-debug.apk`
+  (13.643.344 B, sha256 `0615cc47…`, versionCode 14); arşiv `~/VpnShareAPK/`;
+  `apk-latest` release güncel. Workflow APK adı da 3.0.2 yapıldı (commit `fafce35`).
+  **Tablet testi bekliyor** (ADB ağı kapandı; kullanıcı paylaşımı açınca kurulup test edilecek).
