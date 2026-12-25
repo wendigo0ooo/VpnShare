@@ -12,8 +12,8 @@ android {
         // hev-socks5-tunnel AAR manifesti minSdkVersion 29 istiyor.
         minSdk = 29
         targetSdk = 35
-        versionCode = 13
-        versionName = "3.0.1"
+        versionCode = 14
+        versionName = "3.0.2"
     }
 
     buildTypes {
