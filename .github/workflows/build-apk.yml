@@ -23,14 +23,14 @@ jobs:
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Prepare APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk VpnShare-3.0.1-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk VpnShare-3.0.2-debug.apk
 
       - name: Upload artifact
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: VpnShare-3.0.1-debug.apk
+          path: VpnShare-3.0.2-debug.apk
 
       - name: Publish apk-latest release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -39,6 +39,6 @@ jobs:
           tag_name: apk-latest
           name: VpnShare latest APK
           prerelease: true
-          files: VpnShare-3.0.1-debug.apk
+          files: VpnShare-3.0.2-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
